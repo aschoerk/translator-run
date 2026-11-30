@@ -1,0 +1,9 @@
+# Keep the pre-built JAR for Cloud Build
+!target/translator-run-0.0.1-SNAPSHOT.jar
+
+# Ignore the rest of the usual stuff
+.idea/
+*.iml
+.DS_Store
+*.md
+.vscode/

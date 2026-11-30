@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Translator</title>
+    <style>
+        body { font-family: system-ui, sans-serif; max-width: 800px; margin: 2rem auto; padding: 0 1rem; }
+        textarea, input, select { width: 100%; margin: 0.3rem 0; padding: 0.4rem; }
+        button { padding: 0.5rem 1rem; margin: 0.3rem 0.3rem 0.3rem 0; }
+        .row { display: flex; gap: 1rem; }
+        .row > * { flex: 1; }
+        #result { white-space: pre-wrap; background: #f5f5f5; padding: 1rem; min-height: 4rem; }
+    </style>
+</head>
+<body>
+<div>
+    <p>Logged in as <span th:text="${name}"></span> (<span th:text="${email}"></span>)</p>
+
+    <h2>Provider (stored in localStorage)</h2>
+    <label>Name <input id="provName" placeholder="OpenAI / Groq / ..."></label>
+    <label>Base URL <input id="provUrl" placeholder="https://api.openai.com/v1"></label>
+    <label>API Key <input id="provKey" type="password"></label>
+    <button onclick="saveProvider()">Save Provider</button>
+    <button onclick="loadProvider()">Load Saved</button>
+
+    <h2>Translate</h2>
+    <div class="row">
+        <input id="fromLang" placeholder="from (e.g. en)" value="en">
+        <input id="toLang" placeholder="to (e.g. de)" value="de">
+    </div>
+    <input id="model" placeholder="model name (e.g. gpt-4o-mini)">
+    <textarea id="text" rows="6" placeholder="Text to translate"></textarea>
+    <button onclick="doTranslate()">Translate</button>
+    <div id="result"></div>
+</div>
+<script>
+function saveProvider() {
+    const p = {
+        name: document.getElementById('provName').value,
+        url: document.getElementById('provUrl').value,
+        key: document.getElementById('provKey').value
+    };
+    localStorage.setItem('provider', JSON.stringify(p));
+    alert('Saved');
+}
+function loadProvider() {
+    const p = JSON.parse(localStorage.getItem('provider') || '{}');
+    document.getElementById('provName').value = p.name || '';
+    document.getElementById('provUrl').value = p.url || '';
+    document.getElementById('provKey').value = p.key || '';
+}
+async function doTranslate() {
+    const p = JSON.parse(localStorage.getItem('provider') || '{}');
+    const body = {
+        providerUrl: p.url,
+        apiKey: p.key,
+        model: document.getElementById('model').value,
+        text: document.getElementById('text').value,
+        fromLang: document.getElementById('fromLang').value,
+        toLang: document.getElementById('toLang').value
+    };
+    const res = await fetch('/api/translate', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body)
+    });
+    const data = await res.json();
+    document.getElementById('result').textContent = data.translation || data.error || JSON.stringify(data);
+}
+loadProvider();
+</script>
+</body>
+</html>
