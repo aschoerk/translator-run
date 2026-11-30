@@ -22,18 +22,36 @@
         .langs select { width: 100%; margin: 0.15rem 0 0; }
         .langs button { flex: 0 0 auto; margin: 0 0 0.1rem; font-size: 1.1rem; line-height: 1; }
         .swap-note { font-size: 0.8rem; color: #666; margin: 0.2rem 0 0; }
+        fieldset { border: 1px solid #ddd; border-radius: 8px; padding: 0.4rem 0.9rem 0.7rem;
+                   margin: 0.5rem 0 0; }
+        fieldset legend { padding: 0 0.3rem; }
+        .server-info { background: #eef4fe; border: 1px solid #cfe0fb; border-radius: 8px;
+                       padding: 0.55rem 0.8rem; font-size: 0.88rem; margin: 0.5rem 0 0; }
+        .server-info strong { font-weight: 600; }
     </style>
 </head>
 <body>
 <div>
-    <p>Logged in as <span th:text="${name}"></span> (<span th:text="${email}"></span>)</p>
+    <p>Logged in as <span th:text="${name}"></span> (<span th:text="${email}"></span>)
+        <a th:if="${admin}" href="/admin" style="margin-left:0.6rem">Administration</a></p>
 
-    <h2>Provider <span class="hint">(kept in this browser only)</span></h2>
-    <label>Name <input id="provName" placeholder="OpenAI / Groq / ..."></label>
-    <label>Base URL <input id="provUrl" placeholder="https://api.openai.com/v1"></label>
-    <label>API Key <input id="provKey" type="password"></label>
-    <button id="testBtn" onclick="testConnection()">Test Connection</button>
-    <span id="connStatus" class="status"></span>
+    <h2>Provider</h2>
+    <label>Use
+        <select id="providerMode" onchange="onModeChanged()">
+            <option value="server" id="serverOption" hidden>Server default — free, chosen by the administrator</option>
+            <option value="own">My own provider (API key stays in this browser)</option>
+        </select>
+    </label>
+    <p id="serverInfo" class="server-info" hidden></p>
+
+    <fieldset id="ownProvider">
+        <legend class="hint">My provider — kept in this browser only</legend>
+        <label>Name <input id="provName" placeholder="OpenAI / Groq / ..."></label>
+        <label>Base URL <input id="provUrl" placeholder="https://api.openai.com/v1"></label>
+        <label>API Key <input id="provKey" type="password"></label>
+        <button id="testBtn" onclick="testConnection()">Test Connection</button>
+        <span id="connStatus" class="status"></span>
+    </fieldset>
 
     <h2>Translate</h2>
     <div class="langs">
@@ -54,8 +72,12 @@
 </div>
 <script>
 const STORE_KEY = 'translator.provider';
+const MODE_KEY = 'translator.providerMode';
 const LANG_KEY = 'translator.languages';
 const $ = id => document.getElementById(id);
+
+// Provider an administrator configured server-side (GET /api/settings), or null.
+let serverProvider = null;
 
 // Last successful translation; lets swapLangs() exchange input and result.
 let lastTranslation = '';
@@ -181,6 +203,7 @@ function setStatus(text, kind) {
 function setModels(models, selected) {
     const sel = $('model');
     const list = [...new Set(models || [])].sort((a, b) => a.localeCompare(b));
+    sel.disabled = false;
     sel.innerHTML = '';
     if (!list.length) {
         const placeholder = new Option('— test connection to load models —', '');
@@ -242,29 +265,34 @@ async function testConnection() {
 }
 
 async function doTranslate() {
-    const p = persist();
-    const model = $('model').value;
-    if (!p.url || !p.key) {
-        showResult('Set Base URL and API key, then run a connection test.');
-        return;
+    const body = {
+        text: $('text').value,
+        fromLang: langName($('fromLang')),
+        toLang: langName($('toLang'))
+    };
+
+    if (usingServerProvider()) {
+        // No provider, key or model: the server adds its own from the admin settings.
+    } else {
+        const p = persist();
+        const model = $('model').value;
+        if (!p.url || !p.key) {
+            showResult('Set Base URL and API key, run a connection test – or switch to the server default.');
+            return;
+        }
+        if (!model) {
+            showResult('Select a model first.');
+            return;
+        }
+        Object.assign(body, {providerUrl: p.url, apiKey: p.key, model});
     }
-    if (!model) {
-        showResult('Select a model first.');
-        return;
-    }
+
     showResult('Translating…');
     try {
         const res = await fetch('/api/translate', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-                providerUrl: p.url,
-                apiKey: p.key,
-                model,
-                text: $('text').value,
-                fromLang: langName($('fromLang')),
-                toLang: langName($('toLang'))
-            })
+            body: JSON.stringify(body)
         });
         const data = await res.json().catch(() => ({}));
         if (data.translation) {
@@ -286,6 +314,64 @@ function showResult(text, isTranslation) {
     $('result').textContent = text;
 }
 
+/* ---- provider source: server default (free) vs. own provider ---- */
+
+function usingServerProvider() {
+    return $('providerMode').value === 'server' && !!serverProvider;
+}
+
+function onModeChanged() {
+    localStorage.setItem(MODE_KEY, $('providerMode').value);
+    renderMode();
+}
+
+/** Shows the fields that belong to the selected source and restores its model list. */
+function renderMode() {
+    const server = usingServerProvider();
+    $('ownProvider').hidden = server;
+    $('serverInfo').hidden = !server;
+
+    if (server) {
+        const name = serverProvider.provider || 'Server default';
+        $('serverInfo').innerHTML = '';
+        const strong = document.createElement('strong');
+        strong.textContent = name + ' · ' + serverProvider.model;
+        $('serverInfo').append(strong, document.createTextNode(
+            ' — provided by the server, no key needed in this browser.'));
+        showServerModel();
+    } else {
+        const p = readSaved();
+        setModels(p.models || [], p.model);
+    }
+}
+
+/** The server fixes one model, so the dropdown becomes a single, disabled entry. */
+function showServerModel() {
+    const sel = $('model');
+    sel.innerHTML = '';
+    sel.add(new Option(serverProvider.model, serverProvider.model));
+    sel.disabled = true;
+    $('modelFilter').hidden = true;
+    $('modelFilter').value = '';
+}
+
+/** Reads the administrator's provider. Absent or incomplete settings hide the option. */
+async function loadServerProvider() {
+    try {
+        const res = await fetch('/api/settings');
+        const data = await res.json().catch(() => ({}));
+        serverProvider = res.ok && data.available ? data : null;
+    } catch (e) {
+        serverProvider = null;
+    }
+    const option = $('serverOption');
+    option.hidden = !serverProvider;
+    if (serverProvider) {
+        option.textContent = 'Server default — free, chosen by the administrator'
+            + (serverProvider.provider ? ' (' + serverProvider.provider + ')' : '');
+    }
+}
+
 (function init() {
     const langs = readLangs();
     fillLangSelect($('fromLang'), langs.from || 'en');
@@ -297,6 +383,22 @@ function showResult(text, isTranslation) {
     $('provKey').value = p.key || '';
     setModels(p.models || [], p.model);
     ['provName', 'provUrl', 'provKey', 'model'].forEach(id => $(id).addEventListener('change', persist));
+
+    loadServerProvider().then(() => {
+        // Default to the free server provider; honour an explicit earlier choice, but fall back
+        // to the own provider when the server one is not configured (any more).
+        const chosen = localStorage.getItem(MODE_KEY);
+        let mode;
+        if (chosen === 'own') {
+            mode = 'own';
+        } else if (chosen === 'server') {
+            mode = serverProvider ? 'server' : 'own';
+        } else {
+            mode = serverProvider ? 'server' : 'own';
+        }
+        $('providerMode').value = mode;
+        renderMode();
+    });
 })();
 </script>
 </body>

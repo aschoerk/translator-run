@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Sign-in failed – Translator</title>
+    <style>
+        body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2.5rem auto; padding: 0 1rem; }
+        h1 { font-size: 1.35rem; margin: 0 0 0.3rem; color: #b42318; }
+        p.lead { margin: 0 0 1.2rem; color: #444; }
+        table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+        th, td { text-align: left; vertical-align: top; padding: 0.45rem 0.6rem; border-bottom: 1px solid #e6e6e6; }
+        th { width: 11rem; color: #555; font-weight: 600; }
+        td { word-break: break-word; }
+        code { background: #f2f2f2; padding: 0.1rem 0.3rem; border-radius: 4px; }
+        pre { background: #f5f5f5; padding: 0.8rem; border-radius: 8px; white-space: pre-wrap;
+              font-size: 0.85rem; margin: 0.3rem 0 0; }
+        .actions { margin-top: 1.4rem; display: flex; gap: 0.6rem; flex-wrap: wrap; }
+        a.button { padding: 0.5rem 1rem; border: 1px solid #bbb; border-radius: 6px;
+                   text-decoration: none; color: inherit; background: #f7f7f7; }
+        a.button.primary { background: #1a73e8; border-color: #1a73e8; color: #fff; }
+        .hint { font-size: 0.85rem; color: #666; margin-top: 1.4rem; }
+        ul { font-size: 0.85rem; color: #444; padding-left: 1.2rem; }
+    </style>
+</head>
+<body>
+<h1>Google sign-in failed</h1>
+<p class="lead">
+    The app could not complete the login. The details below are also written to the server log
+    (logger <code>translator.login</code>, level <code>ERROR</code>).
+</p>
+
+<table th:if="${failure}">
+    <tr><th>Error code</th><td th:text="${errorCode}">invalid_state_parameter</td></tr>
+    <tr th:if="${description}"><th>Description</th><td th:text="${description}"></td></tr>
+    <tr th:if="${errorUri}"><th>Error URI</th><td th:text="${errorUri}"></td></tr>
+    <tr><th>Root cause</th><td><code th:text="${rootCause}"></code></td></tr>
+    <tr><th>Exception</th><td th:text="${exception}"></td></tr>
+    <tr><th>Request</th><td><code th:text="${requestUri}"></code></td></tr>
+    <tr><th>Time</th><td th:text="${at}"></td></tr>
+</table>
+
+<p th:unless="${failure}" class="lead">
+    No failure is recorded in this session. Either the link was opened directly or the browser
+    lost its session cookie.
+</p>
+
+<p class="hint" style="margin-bottom:0.2rem">
+    This request expects the callback URI below. It must be registered <em>exactly</em> in the
+    Google Cloud console for the OAuth client (Web application → Authorized redirect URIs):
+</p>
+<pre th:text="${redirectUri}">http://local-translator.cloud:8080/login/oauth2/code/google</pre>
+
+<div class="actions">
+    <a class="button primary" href="/oauth2/authorization/google">Try again</a>
+    <a class="button" href="/">Home</a>
+</div>
+
+<p class="hint">Most frequent causes:</p>
+<ul>
+    <li><code>redirect_uri_mismatch</code> – the URI above is not registered, or the app is
+        reached through a different hostname/port than the one registered.</li>
+    <li><code>invalid_client</code> / <code>unauthorized_client</code> – <code>GOOGLE_CLIENT_ID</code>
+        or <code>GOOGLE_CLIENT_SECRET</code> does not belong to this redirect URI.</li>
+    <li><code>invalid_state_parameter</code> – the browser restarted the flow; just try again.</li>
+    <li>Any <code>UnknownHostException</code> / <code>Connection refused</code> root cause – the
+        server could not reach <code>oauth2.googleapis.com</code> (proxy, DNS, egress).</li>
+</ul>
+</body>
+</html>

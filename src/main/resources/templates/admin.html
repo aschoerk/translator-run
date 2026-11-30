@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Administration – Translator</title>
+    <style>
+        body { font-family: system-ui, sans-serif; max-width: 840px; margin: 2rem auto; padding: 0 1rem; }
+        h1 { font-size: 1.45rem; margin: 0 0 0.2rem; }
+        h2 { font-size: 1.05rem; margin: 0 0 0.4rem; }
+        a { color: #1a73e8; }
+        .sub { margin: 0; color: #555; font-size: 0.9rem; }
+        .card { border: 1px solid #ddd; border-radius: 10px; padding: 1rem 1.2rem; margin-top: 1.2rem; }
+        label { display: block; margin: 0.7rem 0 0.15rem; font-size: 0.85rem; font-weight: 600; color: #333; }
+        input, select { width: 100%; box-sizing: border-box; padding: 0.45rem; font: inherit;
+                        border: 1px solid #ccc; border-radius: 6px; background: #fff; color: inherit; }
+        .actions { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.9rem; flex-wrap: wrap; }
+        button { padding: 0.5rem 1rem; font: inherit; border-radius: 6px; border: 1px solid #bbb;
+                 background: #f7f7f7; color: inherit; cursor: pointer; }
+        button.primary { background: #1a73e8; border-color: #1a73e8; color: #fff; }
+        button:disabled { opacity: 0.55; cursor: progress; }
+        .status { font-size: 0.88rem; }
+        .status.ok { color: #1a7f37; }
+        .status.error { color: #b42318; }
+        .status.busy { color: #666; }
+        .hint { font-size: 0.82rem; color: #666; margin: 0.35rem 0 0; }
+        hr { border: none; border-top: 1px solid #e6e6e6; margin: 1.1rem 0; }
+        .kv { display: flex; justify-content: space-between; align-items: center; gap: 1rem;
+              background: #f8f9fa; border-radius: 8px; padding: 0.5rem 0.8rem; font-size: 0.9rem; }
+        .badge { font-weight: 600; }
+        .badge.ok { color: #1a7f37; }
+        .badge.error { color: #b42318; }
+        .badge.unknown { color: #666; }
+        pre { background: #f5f5f5; padding: 0.7rem; border-radius: 8px; white-space: pre-wrap;
+              font-size: 0.85rem; margin: 0.6rem 0 0; }
+        code { background: #f2f2f2; padding: 0 0.25rem; border-radius: 4px; }
+    </style>
+</head>
+<body>
+<h1>Administration</h1>
+<p class="sub">
+    Signed in as <strong th:text="${email}">someone</strong>
+    · <a href="/">← Back to translator</a>
+</p>
+
+<div class="card">
+    <h2>Cheap translation provider</h2>
+    <p class="hint">
+        Provider, base URL and model used for low-cost / free-tier translations. The API key is
+        configured as a Cloud Run secret and is never shown or sent to this page.
+    </p>
+
+    <div class="kv">
+        <span>API key <code>CHEAP_API_KEY</code></span>
+        <span id="keyState" class="badge unknown">checking…</span>
+    </div>
+
+    <label for="provider">Provider</label>
+    <select id="provider" onchange="onProviderChange()"></select>
+    <p id="providerNote" class="hint"></p>
+
+    <label for="url">Base URL</label>
+    <input id="url" placeholder="https://openrouter.ai/api/v1" autocomplete="off" spellcheck="false">
+
+    <div class="actions">
+        <button id="testProviderBtn" onclick="testProvider()">Test provider connection</button>
+        <span id="providerStatus" class="status"></span>
+    </div>
+
+    <hr>
+
+    <label for="model">Model</label>
+    <select id="model"></select>
+    <input id="modelFilter" placeholder="filter models…" hidden oninput="applyFilter()">
+
+    <div class="actions">
+        <button id="testModelBtn" onclick="testModel()">Test model</button>
+        <span id="modelStatus" class="status"></span>
+    </div>
+    <pre id="modelProbe" hidden></pre>
+
+    <hr>
+
+    <div class="actions">
+        <button id="saveBtn" class="primary" onclick="save()">Save settings</button>
+        <span id="saveStatus" class="status"></span>
+    </div>
+    <p class="hint">Stored server-side in <code th:text="${settingsFile}">/tmp/translator-cheap.json</code>.</p>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const MODEL_CACHE = 'translator.admin.models';
+
+// Known OpenAI-compatible providers with a usable free tier; "Custom" allows anything else.
+const PROVIDERS = [
+    { name: 'OpenRouter', url: 'https://openrouter.ai/api/v1',
+      note: 'Aggregator – models whose id ends in ":free" cost nothing (rate limited).' },
+    { name: 'Groq', url: 'https://api.groq.com/openai/v1',
+      note: 'Free tier with very fast Llama / Mixtral models.' },
+    { name: 'Google Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai/',
+      note: 'Free tier through the OpenAI-compatible endpoint of the Gemini API.' },
+    { name: 'Cerebras', url: 'https://api.cerebras.ai/v1',
+      note: 'Free tier, extremely fast inference.' },
+    { name: 'Mistral', url: 'https://api.mistral.ai/v1',
+      note: 'Free "experiment" tier on la plateforme.' },
+    { name: 'Together AI', url: 'https://api.together.xyz/v1',
+      note: 'A few free models are listed in the catalogue.' },
+    { name: 'Custom', url: '',
+      note: 'Any OpenAI-compatible endpoint. Include the version in the base URL, e.g. ".../v1".' }
+];
+
+const isFreeModel = model => /(:free|[-_/]free)$/.test(model.toLowerCase());
+
+function providerByName(name) {
+    return PROVIDERS.find(p => p.name === name) || PROVIDERS[PROVIDERS.length - 1];
+}
+
+function fillProviders() {
+    const select = $('provider');
+    select.innerHTML = '';
+    PROVIDERS.forEach(p => select.add(new Option(p.name, p.name)));
+    select.value = 'OpenRouter';
+    onProviderChange(true);
+}
+
+function onProviderChange(fillUrl) {
+    const provider = providerByName($('provider').value);
+    $('providerNote').textContent = provider.note || '';
+    if (fillUrl && provider.url) {
+        $('url').value = provider.url;
+        setModelOptions(cachedModels(provider.url), '');
+    }
+}
+
+/* ---- model list cache (per base URL, so a reload does not need a new probe) ---- */
+
+function cacheKey(url) {
+    return (url || '').trim().replace(/\/+$/, '');
+}
+
+function readCache() {
+    try {
+        return JSON.parse(localStorage.getItem(MODEL_CACHE) || '{}');
+    } catch (e) {
+        return {};
+    }
+}
+
+function cachedModels(url) {
+    const key = cacheKey(url);
+    return key ? (readCache()[key] || []) : [];
+}
+
+function cacheModels(url, models) {
+    const key = cacheKey(url);
+    if (!key) return;
+    const cache = readCache();
+    cache[key] = models;
+    localStorage.setItem(MODEL_CACHE, JSON.stringify(cache));
+}
+
+function setModelOptions(models, selected) {
+    const select = $('model');
+    const list = [...new Set(models || [])].sort((a, b) =>
+        (isFreeModel(a) ? 0 : 1) - (isFreeModel(b) ? 0 : 1) || a.localeCompare(b));
+
+    select.innerHTML = '';
+    if (!list.length) {
+        const placeholder = new Option('— test the provider connection to load models —', '');
+        placeholder.disabled = true;
+        placeholder.selected = true;
+        select.add(placeholder);
+    } else {
+        select.add(new Option('— select model —', ''));
+        list.forEach(m => select.add(new Option(isFreeModel(m) ? m + '  (free)' : m, m)));
+        if (selected) {
+            if (!list.includes(selected)) {
+                select.add(new Option(selected + '  (saved)', selected));
+            }
+            select.value = selected;
+        }
+    }
+    $('modelFilter').hidden = list.length <= 20;
+    $('modelFilter').value = '';
+    applyFilter();
+}
+
+function applyFilter() {
+    const query = $('modelFilter').value.trim().toLowerCase();
+    for (const option of $('model').options) {
+        if (!option.value) continue;
+        option.hidden = !!query && !option.value.toLowerCase().includes(query);
+    }
+}
+
+/* ---- server calls ---- */
+
+async function request(path, body) {
+    const response = await fetch(path, body === undefined ? {} : {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body)
+    });
+    const type = response.headers.get('content-type') || '';
+    if (!type.includes('json')) {
+        // Security redirects to Google when the session expired; do not report that as success.
+        throw new Error(response.redirected
+            ? 'Session expired – reload the page and sign in again.'
+            : 'Unexpected response (HTTP ' + response.status + ')');
+    }
+    const data = await response.json();
+    if (!response.ok) {
+        throw new Error(data.error || ('HTTP ' + response.status));
+    }
+    return data;
+}
+
+function setStatus(element, text, kind) {
+    element.textContent = text || '';
+    element.className = 'status ' + (kind || '');
+}
+
+async function busy(button, statusElement, busyText, action) {
+    button.disabled = true;
+    setStatus(statusElement, busyText, 'busy');
+    try {
+        await action();
+    } catch (e) {
+        setStatus(statusElement, e.message, 'error');
+    } finally {
+        button.disabled = false;
+    }
+}
+
+function testProvider() {
+    const url = $('url').value.trim();
+    if (!url) {
+        setStatus($('providerStatus'), 'Enter a base URL first.', 'error');
+        return;
+    }
+    busy($('testProviderBtn'), $('providerStatus'), 'Testing…', async () => {
+        const data = await request('/api/admin/provider/test', {provider: $('provider').value, url});
+        cacheModels(url, data.models);
+        setModelOptions(data.models, $('model').value);
+        setStatus($('providerStatus'), `✓ Connected to ${data.url} – ${data.count} models`, 'ok');
+    });
+}
+
+function testModel() {
+    const url = $('url').value.trim();
+    const model = $('model').value;
+    if (!url || !model) {
+        setStatus($('modelStatus'), 'Test the provider first, then choose a model.', 'error');
+        return;
+    }
+    busy($('testModelBtn'), $('modelStatus'), 'Asking the model…', async () => {
+        const data = await request('/api/admin/model/test', {provider: $('provider').value, url, model});
+        setStatus($('modelStatus'), `✓ ${data.model} answered in ${data.latencyMs} ms`, 'ok');
+        $('modelProbe').hidden = false;
+        $('modelProbe').textContent = 'Prompt: ' + data.prompt + '\nAnswer: ' + data.reply;
+    });
+}
+
+function save() {
+    const provider = $('provider').value;
+    const url = $('url').value.trim();
+    const model = $('model').value;
+    if (!url || !model) {
+        setStatus($('saveStatus'), 'Choose a base URL and a model before saving.', 'error');
+        return;
+    }
+    busy($('saveBtn'), $('saveStatus'), 'Saving…', async () => {
+        const data = await request('/api/admin/settings', {provider, url, model});
+        setStatus($('saveStatus'), `✓ Saved – ${data.provider} / ${data.model}`, 'ok');
+    });
+}
+
+/* ---- init ---- */
+
+(async function init() {
+    fillProviders();
+    try {
+        const settings = await request('/api/admin/settings');
+        const known = PROVIDERS.some(p => p.name === settings.provider);
+        $('provider').value = known ? settings.provider : 'Custom';
+        onProviderChange(true);
+        if (settings.url) {
+            $('url').value = settings.url;
+        }
+        setModelOptions(cachedModels($('url').value), settings.model);
+        $('keyState').textContent = settings.apiKeyConfigured ? '✓ configured' : '✗ not set';
+        $('keyState').className = 'badge ' + (settings.apiKeyConfigured ? 'ok' : 'error');
+        setStatus($('saveStatus'), 'Loaded saved settings.', '');
+    } catch (e) {
+        $('keyState').textContent = 'unknown';
+        setStatus($('saveStatus'), e.message, 'error');
+    }
+})();
+</script>
+</body>
+</html>
