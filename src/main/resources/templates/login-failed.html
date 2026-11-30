@@ -2,9 +2,10 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Sign-in failed – Translator</title>
     <style>
+        html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
         body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2.5rem auto; padding: 0 1rem; }
         h1 { font-size: 1.35rem; margin: 0 0 0.3rem; color: #b42318; }
         p.lead { margin: 0 0 1.2rem; color: #444; }
@@ -21,6 +22,21 @@
         a.button.primary { background: #1a73e8; border-color: #1a73e8; color: #fff; }
         .hint { font-size: 0.85rem; color: #666; margin-top: 1.4rem; }
         ul { font-size: 0.85rem; color: #444; padding-left: 1.2rem; }
+        /* ---- phones (Galaxy S26 and similar, ~360–430 CSS px wide) ---- */
+        @media (max-width: 560px) {
+            body { margin: 0; max-width: none;
+                   padding: max(1rem, env(safe-area-inset-top)) max(0.85rem, env(safe-area-inset-right)) 2rem max(0.85rem, env(safe-area-inset-left)); }
+            h1 { font-size: 1.2rem; }
+            /* The key/value table becomes a stack of labelled blocks. */
+            table, tbody, tr, th, td { display: block; width: auto; }
+            tr { padding: 0.55rem 0; border-bottom: 1px solid #e6e6e6; }
+            th { padding: 0 0 0.15rem; border: none; font-size: 0.78rem; text-transform: uppercase;
+                 letter-spacing: 0.03em; }
+            td { padding: 0; border: none; }
+            pre { overflow-wrap: anywhere; padding: 0.7rem; }
+            .actions a.button { flex: 1 1 auto; text-align: center; min-height: 44px;
+                                display: inline-flex; align-items: center; justify-content: center; }
+        }
     </style>
 </head>
 <body>

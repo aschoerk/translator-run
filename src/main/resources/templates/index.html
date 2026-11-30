@@ -2,10 +2,12 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Translator</title>
     <style>
+        html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
         body { font-family: system-ui, sans-serif; max-width: 800px; margin: 2rem auto; padding: 0 1rem; }
-        textarea, input, select { width: 100%; margin: 0.3rem 0; padding: 0.4rem; }
+        textarea, input, select { width: 100%; box-sizing: border-box; margin: 0.3rem 0; padding: 0.4rem; }
         button { padding: 0.5rem 1rem; margin: 0.3rem 0.3rem 0.3rem 0; }
         .row { display: flex; gap: 1rem; }
         .row > * { flex: 1; }
@@ -29,12 +31,52 @@
         .server-info { background: #eef4fe; border: 1px solid #cfe0fb; border-radius: 8px;
                        padding: 0.55rem 0.8rem; font-size: 0.88rem; margin: 0.5rem 0 0; }
         .server-info strong { font-weight: 600; }
+        /* provider block: heading, current choice and a toggle on one line (details/summary) */
+        h2 { font-size: 1.15rem; margin: 0; }
+        .provider { margin: 0.7rem 0 0; }
+        .provider > summary { display: flex; align-items: baseline; gap: 0.5rem; cursor: pointer;
+                              list-style: none; padding: 0.2rem 0; }
+        .provider > summary::-webkit-details-marker { display: none; }
+        .provider > summary::after { content: '▾'; margin-left: auto; color: #666; font-size: 0.85rem; }
+        .provider[open] > summary::after { content: '▴'; }
+        .summary-state { font-size: 0.82rem; color: #666; min-width: 0;
+                         overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .provider.ready:not([open]) > summary { border-bottom: 1px solid #e6e6e6; }
+        .provider.ready:not([open]) .summary-state { color: #1a7f37; }
         /* translate | improve – real links, so each tab has its own bookmarkable URL */
         .tabs { display: flex; gap: 0.3rem; border-bottom: 1px solid #ddd; margin: 0.9rem 0 0; }
         .tabs a { padding: 0.45rem 0.9rem; text-decoration: none; color: #444; font-size: 0.95rem;
                   border: 1px solid transparent; border-bottom: none; border-radius: 8px 8px 0 0; }
         .tabs a.active { background: #fff; border-color: #ddd; color: #1a73e8; font-weight: 600; }
         .tabs a:hover { color: #1a73e8; }
+        /* ---- phones (Galaxy S26 and similar, ~360–430 CSS px wide) ---- */
+        @media (max-width: 600px) {
+            body { margin: 0; max-width: none; font-size: 16px;
+                   padding: max(0.9rem, env(safe-area-inset-top)) max(0.9rem, env(safe-area-inset-right)) 2rem max(0.9rem, env(safe-area-inset-left)); }
+            h2 { font-size: 1.1rem; }
+            /* 16px keeps mobile browsers from zooming into a focused field. */
+            textarea, input, select { font-size: 16px; padding: 0.55rem; }
+            button { min-height: 44px; padding: 0.6rem 1rem; }
+            .row { flex-direction: column; gap: 0.5rem; }
+            /* from ⇄ to: two stacked selects with the swap button beside them */
+            .langs.pair { display: grid; grid-template-columns: minmax(0, 1fr) auto;
+                          align-items: end; gap: 0.4rem 0.5rem; }
+            .langs.pair label:first-of-type { grid-column: 1; grid-row: 1; }
+            .langs.pair button { grid-column: 2; grid-row: 1 / span 2; align-self: center;
+                                 margin: 0; width: 44px; font-size: 1.35rem; }
+            .langs.pair label:last-of-type { grid-column: 1; grid-row: 2; }
+            .tabs { margin-top: 0.7rem; }
+            .tabs a { flex: 1; text-align: center; padding: 0.65rem 0.5rem; }
+            .result { padding: 0.75rem; overflow-wrap: break-word; }
+            .server-info { font-size: 0.85rem; }
+            fieldset { padding: 0.3rem 0.7rem 0.6rem; }
+            /* Provider row: one tap target, the configured provider sits next to the heading. */
+            .provider { margin-top: 0.4rem; }
+            .provider > summary { min-height: 44px; align-items: center; padding: 0.5rem 0; }
+            /* The server fixes the model, so the (disabled) model row only costs screen space. */
+            body.server-mode #modelLabel, body.server-mode #improveModelLabel,
+            body.server-mode #modelFilter, body.server-mode #improveModelFilter { display: none; }
+        }
     </style>
 </head>
 <body th:attr="data-mode=${mode}">
@@ -42,23 +84,25 @@
     <p>Logged in as <span th:text="${name}"></span> (<span th:text="${email}"></span>)
         <a th:if="${admin}" href="/admin" style="margin-left:0.6rem">Administration</a></p>
 
-    <h2>Provider</h2>
-    <label>Use
-        <select id="providerMode" onchange="onModeChanged()">
-            <option value="server" id="serverOption" hidden>Server default — free, chosen by the administrator</option>
-            <option value="own">My own provider (API key stays in this browser)</option>
-        </select>
-    </label>
-    <p id="serverInfo" class="server-info" hidden></p>
+    <details id="providerBox" class="provider" open>
+        <summary><h2>Provider</h2><span id="providerSummary" class="summary-state"></span></summary>
+        <label>Use
+            <select id="providerMode" onchange="onModeChanged()">
+                <option value="server" id="serverOption" hidden>Server default — free, chosen by the administrator</option>
+                <option value="own">My own provider (API key stays in this browser)</option>
+            </select>
+        </label>
+        <p id="serverInfo" class="server-info" hidden></p>
 
-    <fieldset id="ownProvider">
-        <legend class="hint">My provider — kept in this browser only</legend>
-        <label>Name <input id="provName" placeholder="OpenAI / Groq / ..."></label>
-        <label>Base URL <input id="provUrl" placeholder="https://api.openai.com/v1"></label>
-        <label>API Key <input id="provKey" type="password"></label>
-        <button id="testBtn" onclick="testConnection()">Test Connection</button>
-        <span id="connStatus" class="status"></span>
-    </fieldset>
+        <fieldset id="ownProvider">
+            <legend class="hint">My provider — kept in this browser only</legend>
+            <label>Name <input id="provName" placeholder="OpenAI / Groq / ..."></label>
+            <label>Base URL <input id="provUrl" placeholder="https://api.openai.com/v1"></label>
+            <label>API Key <input id="provKey" type="password"></label>
+            <button id="testBtn" onclick="testConnection()">Test Connection</button>
+            <span id="connStatus" class="status"></span>
+        </fieldset>
+    </details>
 
     <nav class="tabs">
         <a id="tabTranslate" href="/translate" onclick="return switchMode('translate')">Translate</a>
@@ -66,7 +110,7 @@
     </nav>
 
     <section id="translatePanel">
-        <div class="langs">
+        <div class="langs pair">
             <label>From
                 <select id="fromLang" onchange="onLangsChanged()"></select>
             </label>
@@ -76,7 +120,7 @@
                 <select id="toLang" onchange="onLangsChanged()"></select>
             </label>
         </div>
-        <label>Model <select id="model"></select></label>
+        <label id="modelLabel">Model <select id="model"></select></label>
         <input id="modelFilter" placeholder="filter models…" hidden
                oninput="applyFilter('modelFilter', 'model')">
         <textarea id="text" rows="6" placeholder="Text to translate"
@@ -93,7 +137,7 @@
                 <select id="improveLang" onchange="onImproveLangChanged()"></select>
             </label>
         </div>
-        <label>Model <select id="improveModel"></select></label>
+        <label id="improveModelLabel">Model <select id="improveModel"></select></label>
         <input id="improveModelFilter" placeholder="filter models…" hidden
                oninput="applyFilter('improveModelFilter', 'improveModel')">
         <textarea id="improveText" rows="6" placeholder="Text to improve"
@@ -515,6 +559,8 @@ function switchMode(mode, focus) {
     if (focus !== false) {
         (improve ? $('improveText') : $('text')).focus();
     }
+    // The other panel may need a different model, so re-check whether we are ready to go.
+    updateProviderBox(false);
     return false; // the click was handled here – no page load
 }
 
@@ -533,11 +579,51 @@ function onModeChanged() {
     renderMode();
 }
 
+/** Own provider fully set up in this browser for the visible panel (base URL + key + model)? */
+function ownProviderReady() {
+    const p = readSaved();
+    if (!p.url || !p.key || !p.model) {
+        return false;
+    }
+    // The improve panel asks for its own model, so that one has to be chosen as well.
+    return modeFromPath() !== 'improve' || !!readImproveModel();
+}
+
+/** One-line description of what will answer the next request. */
+function providerSummaryText(server) {
+    if (server) {
+        return (serverProvider.provider || 'Server default') + ' · ' + serverProvider.model;
+    }
+    const p = readSaved();
+    const host = (p.url || '').replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+    return [p.name || host || 'My provider', p.model].filter(Boolean).join(' · ');
+}
+
+/**
+ * The provider block is a <details>. On a phone it collapses to a single row when everything
+ * needed to translate immediately is already stored, so the text field, the button and the
+ * result are on screen without scrolling. Desktop keeps it expanded.
+ */
+function updateProviderBox(collapseIfReady) {
+    const box = $('providerBox');
+    const server = usingServerProvider();
+    const ready = server ? !!serverProvider : ownProviderReady();
+    $('providerSummary').textContent = ready ? providerSummaryText(server) : 'not configured yet';
+    box.classList.toggle('ready', ready);
+    if (!ready) {
+        box.open = true; // nothing to translate with yet – show the fields
+    } else if (collapseIfReady && window.matchMedia('(max-width: 600px)').matches) {
+        box.open = false;
+    }
+}
+
 /** Shows the fields that belong to the selected source and restores its model list. */
-function renderMode() {
+function renderMode(collapseIfReady) {
     const server = usingServerProvider();
     $('ownProvider').hidden = server;
     $('serverInfo').hidden = !server;
+    // On phones this hides the disabled, server-fixed model row.
+    document.body.classList.toggle('server-mode', server);
 
     if (server) {
         const name = serverProvider.provider || 'Server default';
@@ -557,6 +643,7 @@ function renderMode() {
         setModels($('model'), p.models || [], p.model);
         setModels($('improveModel'), p.models || [], readImproveModel());
     }
+    updateProviderBox(collapseIfReady);
 }
 
 /** The server fixes one model, so the dropdown becomes a single, disabled entry. */
@@ -622,7 +709,8 @@ async function loadServerProvider() {
             mode = serverProvider ? 'server' : 'own';
         }
         $('providerMode').value = mode;
-        renderMode();
+        // First paint: collapse the provider row on a phone when nothing has to be set up.
+        renderMode(true);
     });
 })();
 </script>
