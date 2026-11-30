@@ -10,6 +10,7 @@
         .row { display: flex; gap: 1rem; }
         .row > * { flex: 1; }
         #result { white-space: pre-wrap; background: #f5f5f5; padding: 1rem; min-height: 4rem; }
+        .result { white-space: pre-wrap; background: #f5f5f5; padding: 1rem; min-height: 4rem; }
         .status { font-size: 0.9rem; margin-left: 0.4rem; }
         .status.ok { color: #1a7f37; }
         .status.error { color: #b42318; }
@@ -28,9 +29,15 @@
         .server-info { background: #eef4fe; border: 1px solid #cfe0fb; border-radius: 8px;
                        padding: 0.55rem 0.8rem; font-size: 0.88rem; margin: 0.5rem 0 0; }
         .server-info strong { font-weight: 600; }
+        /* translate | improve – real links, so each tab has its own bookmarkable URL */
+        .tabs { display: flex; gap: 0.3rem; border-bottom: 1px solid #ddd; margin: 0.9rem 0 0; }
+        .tabs a { padding: 0.45rem 0.9rem; text-decoration: none; color: #444; font-size: 0.95rem;
+                  border: 1px solid transparent; border-bottom: none; border-radius: 8px 8px 0 0; }
+        .tabs a.active { background: #fff; border-color: #ddd; color: #1a73e8; font-weight: 600; }
+        .tabs a:hover { color: #1a73e8; }
     </style>
 </head>
-<body>
+<body th:attr="data-mode=${mode}">
 <div>
     <p>Logged in as <span th:text="${name}"></span> (<span th:text="${email}"></span>)
         <a th:if="${admin}" href="/admin" style="margin-left:0.6rem">Administration</a></p>
@@ -53,29 +60,55 @@
         <span id="connStatus" class="status"></span>
     </fieldset>
 
-    <h2>Translate</h2>
-    <div class="langs">
-        <label>From
-            <select id="fromLang" onchange="onLangsChanged()"></select>
-        </label>
-        <button type="button" onclick="swapLangs()" title="Swap from and to"
-                aria-label="Swap source and target language">⇄</button>
-        <label>To
-            <select id="toLang" onchange="onLangsChanged()"></select>
-        </label>
-    </div>
-    <label>Model <select id="model"></select></label>
-    <input id="modelFilter" placeholder="filter models…" hidden oninput="applyFilter()">
-    <textarea id="text" rows="6" placeholder="Text to translate"
-              onkeydown="onTextKeydown(event)"></textarea>
-    <button onclick="doTranslate()">Translate</button>
-    <span class="hint">Ctrl+Enter translates too</span>
-    <div id="result"></div>
+    <nav class="tabs">
+        <a id="tabTranslate" href="/translate" onclick="return switchMode('translate')">Translate</a>
+        <a id="tabImprove" href="/improve" onclick="return switchMode('improve')">Improve text</a>
+    </nav>
+
+    <section id="translatePanel">
+        <div class="langs">
+            <label>From
+                <select id="fromLang" onchange="onLangsChanged()"></select>
+            </label>
+            <button type="button" onclick="swapLangs()" title="Swap from and to"
+                    aria-label="Swap source and target language">⇄</button>
+            <label>To
+                <select id="toLang" onchange="onLangsChanged()"></select>
+            </label>
+        </div>
+        <label>Model <select id="model"></select></label>
+        <input id="modelFilter" placeholder="filter models…" hidden
+               oninput="applyFilter('modelFilter', 'model')">
+        <textarea id="text" rows="6" placeholder="Text to translate"
+                  onkeydown="onTextKeydown(event)"></textarea>
+        <button onclick="doTranslate()">Translate</button>
+        <span class="hint">Ctrl+Enter translates too</span>
+        <div id="result" class="result"></div>
+    </section>
+
+    <section id="improvePanel" hidden>
+        <p class="hint">Grammar, spelling and style of a single text – its language stays unchanged.</p>
+        <div class="langs">
+            <label>Language
+                <select id="improveLang" onchange="onImproveLangChanged()"></select>
+            </label>
+        </div>
+        <label>Model <select id="improveModel"></select></label>
+        <input id="improveModelFilter" placeholder="filter models…" hidden
+               oninput="applyFilter('improveModelFilter', 'improveModel')">
+        <textarea id="improveText" rows="6" placeholder="Text to improve"
+                  onkeydown="onImproveKeydown(event)"></textarea>
+        <button onclick="doImprove()">Improve</button>
+        <span class="hint">Ctrl+Enter improves too</span>
+        <div id="improveResult" class="result"></div>
+    </section>
 </div>
 <script>
 const STORE_KEY = 'translator.provider';
 const MODE_KEY = 'translator.providerMode';
 const LANG_KEY = 'translator.languages';
+const IMPROVE_LANG_KEY = 'translator.improveLang';
+const IMPROVE_MODEL_KEY = 'translator.improveModel';
 const $ = id => document.getElementById(id);
 
 // Provider an administrator configured server-side (GET /api/settings), or null.
@@ -87,6 +120,9 @@ let lastTranslation = '';
 // True while a translation request is running, so a repeated Ctrl+Enter cannot
 // fire several requests at once.
 let translating = false;
+
+// Same guard for the improve request.
+let improving = false;
 
 // Languages offered first (typical translation pairs), in that order.
 const MOST_USED = [
@@ -125,8 +161,12 @@ const ALL_LANGUAGES = (() => {
 })();
 
 /** Fills a language listbox: "Most used" first, then the full alphabetical list. */
-function fillLangSelect(select, selected) {
+function fillLangSelect(select, selected, allowAuto) {
     select.innerHTML = '';
+    // Empty value = let the model keep the language it detects (improve panel only).
+    if (allowAuto) {
+        select.add(new Option('Detect automatically', ''));
+    }
     const most = document.createElement('optgroup');
     most.label = 'Most used';
     MOST_USED.forEach(([code, name]) => most.appendChild(new Option(name, code)));
@@ -187,6 +227,9 @@ function saveLangs() {
 
 /** Human-readable language name for the prompt (codes alone mean little to the model). */
 function langName(select) {
+    if (!select.value) {
+        return ''; // "Detect automatically" – the prompt then omits the language
+    }
     const opt = select.selectedOptions[0];
     return (opt ? opt.textContent : select.value).replace(/\s*\(custom\)$/, '').trim();
 }
@@ -218,8 +261,7 @@ function setStatus(text, kind) {
     el.className = 'status ' + (kind || '');
 }
 
-function setModels(models, selected) {
-    const sel = $('model');
+function setModels(sel, models, selected) {
     const list = [...new Set(models || [])].sort((a, b) => a.localeCompare(b));
     sel.disabled = false;
     sel.innerHTML = '';
@@ -239,14 +281,16 @@ function setModels(models, selected) {
             sel.value = selected;
         }
     }
-    $('modelFilter').hidden = list.length <= 20;
-    $('modelFilter').value = '';
-    applyFilter();
+    // Each model listbox has a "<id>Filter" input next to it.
+    const filter = $(sel.id + 'Filter');
+    filter.hidden = list.length <= 20;
+    filter.value = '';
+    applyFilter(filter.id, sel.id);
 }
 
-function applyFilter() {
-    const q = $('modelFilter').value.trim().toLowerCase();
-    for (const opt of $('model').options) {
+function applyFilter(filterId, selectId) {
+    const q = $(filterId).value.trim().toLowerCase();
+    for (const opt of $(selectId).options) {
         if (!opt.value) continue;
         opt.hidden = !!q && !opt.value.toLowerCase().includes(q);
     }
@@ -272,7 +316,7 @@ async function testConnection() {
             setStatus(data.error || ('Test failed (HTTP ' + res.status + ')'), 'error');
             return;
         }
-        setModels(data.models, readSaved().model);
+        setModels($('model'), data.models, readSaved().model);
         setStatus(`✓ Connected – ${data.count} models`, 'ok');
         persist();
     } catch (e) {
@@ -354,6 +398,130 @@ function showResult(text, isTranslation) {
     $('result').textContent = text;
 }
 
+/* ---- improve: grammar/style of one text – same provider, own model and language ---- */
+
+function readImproveLang() {
+    try {
+        return localStorage.getItem(IMPROVE_LANG_KEY) || '';
+    } catch (e) {
+        return '';
+    }
+}
+
+function readImproveModel() {
+    try {
+        return localStorage.getItem(IMPROVE_MODEL_KEY) || '';
+    } catch (e) {
+        return '';
+    }
+}
+
+function onImproveLangChanged() {
+    try {
+        localStorage.setItem(IMPROVE_LANG_KEY, $('improveLang').value);
+    } catch (e) {
+        // Storage disabled: the choice just does not survive a reload.
+    }
+}
+
+function saveImproveModel() {
+    try {
+        localStorage.setItem(IMPROVE_MODEL_KEY, $('improveModel').value);
+    } catch (e) {
+        // see above
+    }
+}
+
+function showImproveResult(text) {
+    $('improveResult').textContent = text;
+}
+
+/**
+ * Sends one text for grammar/style correction. The provider rules are the same as for
+ * translating; in server mode the model is the administrator's improve model (or their
+ * translation model when none was chosen).
+ */
+async function doImprove() {
+    if (improving) {
+        return; // a request is already running
+    }
+    const server = usingServerProvider();
+    const body = {
+        // Explicit: never let the server guess, and never send credentials in server mode.
+        source: server ? 'server' : 'own',
+        text: $('improveText').value,
+        lang: langName($('improveLang'))
+    };
+
+    if (!server) {
+        const p = persist();
+        const model = $('improveModel').value;
+        if (!p.url || !p.key) {
+            showImproveResult('Set Base URL and API key, run a connection test – or switch to the server default.');
+            return;
+        }
+        if (!model) {
+            showImproveResult('Select a model first.');
+            return;
+        }
+        Object.assign(body, {providerUrl: p.url, apiKey: p.key, model});
+    }
+
+    showImproveResult('Improving…');
+    improving = true;
+    try {
+        const res = await fetch('/api/improve', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(body)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (data.improvement) {
+            showImproveResult(data.improvement);
+        } else {
+            showImproveResult(data.error || JSON.stringify(data));
+        }
+    } catch (e) {
+        showImproveResult('Request failed: ' + e.message);
+    } finally {
+        improving = false;
+    }
+}
+
+/** Ctrl+Enter (⌘+Enter) in the improve text area does what the Improve button does. */
+function onImproveKeydown(e) {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        doImprove();
+    }
+}
+
+/* ---- tabs: /translate and /improve render the same page, only the visible panel differs ---- */
+
+/**
+ * Shows one panel and puts the matching URL into the address bar, so a bookmark of the tab
+ * reopens exactly that view. The links carry real hrefs, so they also work without JavaScript.
+ */
+function switchMode(mode, focus) {
+    const improve = mode === 'improve';
+    $('translatePanel').hidden = improve;
+    $('improvePanel').hidden = !improve;
+    $('tabTranslate').classList.toggle('active', !improve);
+    $('tabImprove').classList.toggle('active', improve);
+    const path = improve ? '/improve' : '/translate';
+    if (location.pathname !== path) {
+        history.pushState({mode}, '', path);
+    }
+    if (focus !== false) {
+        (improve ? $('improveText') : $('text')).focus();
+    }
+    return false; // the click was handled here – no page load
+}
+
+function modeFromPath() {
+    return location.pathname.startsWith('/improve') ? 'improve' : 'translate';
+}
+
 /* ---- provider source: server default (free) vs. own provider ---- */
 
 function usingServerProvider() {
@@ -376,23 +544,30 @@ function renderMode() {
         $('serverInfo').innerHTML = '';
         const strong = document.createElement('strong');
         strong.textContent = name + ' · ' + serverProvider.model;
+        // The administrator may have picked a separate model for improving.
+        const improve = serverProvider.improveModel && serverProvider.improveModel !== serverProvider.model
+            ? ' Improving uses ' + serverProvider.improveModel + '.'
+            : '';
         $('serverInfo').append(strong, document.createTextNode(
-            ' — provided by the server. The model is fixed, no key needed in this browser.'));
-        showServerModel();
+            ' — provided by the server. The model is fixed, no key needed in this browser.' + improve));
+        showFixedModel('model', serverProvider.model);
+        showFixedModel('improveModel', serverProvider.improveModel || serverProvider.model);
     } else {
         const p = readSaved();
-        setModels(p.models || [], p.model);
+        setModels($('model'), p.models || [], p.model);
+        setModels($('improveModel'), p.models || [], readImproveModel());
     }
 }
 
 /** The server fixes one model, so the dropdown becomes a single, disabled entry. */
-function showServerModel() {
-    const sel = $('model');
+function showFixedModel(selectId, model) {
+    const sel = $(selectId);
     sel.innerHTML = '';
-    sel.add(new Option(serverProvider.model, serverProvider.model));
+    sel.add(new Option(model, model));
     sel.disabled = true;
-    $('modelFilter').hidden = true;
-    $('modelFilter').value = '';
+    const filter = $(selectId + 'Filter');
+    filter.hidden = true;
+    filter.value = '';
 }
 
 /** Reads the administrator's provider. Absent or incomplete settings hide the option. */
@@ -416,16 +591,23 @@ async function loadServerProvider() {
     const langs = readLangs();
     fillLangSelect($('fromLang'), langs.from || 'en');
     fillLangSelect($('toLang'), langs.to || 'de');
+    fillLangSelect($('improveLang'), readImproveLang(), true);
+    // Server-rendered mode (/translate vs /improve) decides which panel is visible.
+    switchMode(document.body.dataset.mode === 'improve' ? 'improve' : 'translate', false);
     // The selects can be prefilled by the browser (back button) without firing `change`.
     window.addEventListener('pagehide', saveLangs);
     window.addEventListener('beforeunload', saveLangs);
+    // Back/forward between the two tabs must not reload the page.
+    window.addEventListener('popstate', () => switchMode(modeFromPath(), false));
 
     const p = readSaved();
     $('provName').value = p.name || '';
     $('provUrl').value = p.url || '';
     $('provKey').value = p.key || '';
-    setModels(p.models || [], p.model);
+    setModels($('model'), p.models || [], p.model);
+    setModels($('improveModel'), p.models || [], readImproveModel());
     ['provName', 'provUrl', 'provKey', 'model'].forEach(id => $(id).addEventListener('change', persist));
+    $('improveModel').addEventListener('change', saveImproveModel);
 
     loadServerProvider().then(() => {
         // Default to the free server provider; honour an explicit earlier choice, but fall back

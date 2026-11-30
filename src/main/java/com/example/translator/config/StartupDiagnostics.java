@@ -53,8 +53,9 @@ public class StartupDiagnostics {
         log.info("  java              : {} ({})", System.getProperty("java.version"), System.getProperty("os.name"));
         log.info("  google oauth      : {}", describeGoogle());
         log.info("  admin emails      : {}", admins.emails().isEmpty() ? "<none – /admin is unreachable>" : admins.emails());
-        log.info("  cheap provider    : {} {} model='{}' key={} usable={}",
+        log.info("  cheap provider    : {} {} model='{}' improveModel='{}' key={} usable={}",
                 cheap.get().provider(), cheap.get().url(), cheap.get().model(),
+                cheap.get().improveModel().isBlank() ? "<same as model>" : cheap.get().improveModel(),
                 shared.apiKeyConfigured() ? "configured" : "missing", shared.available());
         log.info("  settings file     : {}", cheap.file());
         log.info("  forwarded headers : {}", forwardHeaders.isBlank() ? "<unset>" : forwardHeaders);

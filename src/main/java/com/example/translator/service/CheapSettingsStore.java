@@ -29,7 +29,19 @@ public class CheapSettingsStore {
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(SerializationFeature.INDENT_OUTPUT);
 
-    public record Settings(String provider, String url, String model) {}
+    /**
+     * @param improveModel model for the text-improvement feature; blank means "same as {@code model}"
+     */
+    public record Settings(String provider, String url, String model, String improveModel) {
+        public Settings(String provider, String url, String model) {
+            this(provider, url, model, "");
+        }
+
+        /** The model {@code POST /api/improve} uses: the dedicated one, else the translation model. */
+        public String effectiveImproveModel() {
+            return improveModel == null || improveModel.isBlank() ? model : improveModel;
+        }
+    }
 
     private final Path file;
     private final Settings defaults;
@@ -38,9 +50,10 @@ public class CheapSettingsStore {
     public CheapSettingsStore(@Value("${translator.cheap.settings-file}") String file,
                               @Value("${translator.cheap.provider:}") String provider,
                               @Value("${translator.cheap.base-url:}") String url,
-                              @Value("${translator.cheap.model:}") String model) {
+                              @Value("${translator.cheap.model:}") String model,
+                              @Value("${translator.cheap.improve-model:}") String improveModel) {
         this.file = Path.of(file).toAbsolutePath();
-        this.defaults = new Settings(nvl(provider), nvl(url), nvl(model));
+        this.defaults = new Settings(nvl(provider), nvl(url), nvl(model), nvl(improveModel));
         this.current = new AtomicReference<>(load());
     }
 
@@ -55,7 +68,9 @@ public class CheapSettingsStore {
     public synchronized Settings save(Settings settings) {
         write(settings);
         current.set(settings);
-        log.info("Cheap provider settings saved: {} / {} / {}", settings.provider(), settings.url(), settings.model());
+        log.info("Cheap provider settings saved: {} / {} / model={} improveModel={}",
+                settings.provider(), settings.url(), settings.model(),
+                settings.improveModel().isBlank() ? "<same as model>" : settings.improveModel());
         return settings;
     }
 
@@ -68,7 +83,8 @@ public class CheapSettingsStore {
             Settings stored = JSON.readValue(file.toFile(), Settings.class);
             if (stored != null) {
                 log.info("Loaded cheap provider settings from {}", file);
-                return new Settings(nvl(stored.provider()), nvl(stored.url()), nvl(stored.model()));
+                return new Settings(nvl(stored.provider()), nvl(stored.url()), nvl(stored.model()),
+                        nvl(stored.improveModel()));
             }
         } catch (IOException e) {
             log.warn("Cannot read settings file {} ({}), falling back to defaults", file, e.getMessage());

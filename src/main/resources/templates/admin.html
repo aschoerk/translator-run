@@ -81,6 +81,15 @@
 
     <hr>
 
+    <label for="improveModel">Improve model (optional)</label>
+    <select id="improveModel"></select>
+    <p class="hint">
+        Used by <code>/improve</code> to correct grammar, spelling and style. Keep
+        <em>same as translation model</em> to reuse the model above.
+    </p>
+
+    <hr>
+
     <div class="actions">
         <button id="saveBtn" class="primary" onclick="save()">Save settings</button>
         <span id="saveStatus" class="status"></span>
@@ -194,6 +203,23 @@ function applyFilter() {
     }
 }
 
+/** Model list of the improve feature; empty value = reuse the translation model. */
+function setImproveModelOptions(models, selected) {
+    const select = $('improveModel');
+    const list = [...new Set(models || [])].sort((a, b) =>
+        (isFreeModel(a) ? 0 : 1) - (isFreeModel(b) ? 0 : 1) || a.localeCompare(b));
+
+    select.innerHTML = '';
+    select.add(new Option('— same as translation model —', ''));
+    list.forEach(m => select.add(new Option(isFreeModel(m) ? m + '  (free)' : m, m)));
+    if (selected) {
+        if (!list.includes(selected)) {
+            select.add(new Option(selected + '  (saved)', selected));
+        }
+        select.value = selected;
+    }
+}
+
 /* ---- server calls ---- */
 
 async function request(path, body) {
@@ -243,6 +269,7 @@ function testProvider() {
         const data = await request('/api/admin/provider/test', {provider: $('provider').value, url});
         cacheModels(url, data.models);
         setModelOptions(data.models, $('model').value);
+        setImproveModelOptions(data.models, $('improveModel').value);
         setStatus($('providerStatus'), `✓ Connected to ${data.url} – ${data.count} models`, 'ok');
     });
 }
@@ -266,13 +293,15 @@ function save() {
     const provider = $('provider').value;
     const url = $('url').value.trim();
     const model = $('model').value;
+    const improveModel = $('improveModel').value;
     if (!url || !model) {
         setStatus($('saveStatus'), 'Choose a base URL and a model before saving.', 'error');
         return;
     }
     busy($('saveBtn'), $('saveStatus'), 'Saving…', async () => {
-        const data = await request('/api/admin/settings', {provider, url, model});
-        setStatus($('saveStatus'), `✓ Saved – ${data.provider} / ${data.model}`, 'ok');
+        const data = await request('/api/admin/settings', {provider, url, model, improveModel});
+        const improve = data.improveModel ? data.improveModel : 'same as translation model';
+        setStatus($('saveStatus'), `✓ Saved – ${data.provider} / ${data.model} · improve: ${improve}`, 'ok');
     });
 }
 
@@ -289,6 +318,7 @@ function save() {
             $('url').value = settings.url;
         }
         setModelOptions(cachedModels($('url').value), settings.model);
+        setImproveModelOptions(cachedModels($('url').value), settings.improveModel || '');
         $('keyState').textContent = settings.apiKeyConfigured ? '✓ configured' : '✗ not set';
         $('keyState').className = 'badge ' + (settings.apiKeyConfigured ? 'ok' : 'error');
         setStatus($('saveStatus'), 'Loaded saved settings.', '');

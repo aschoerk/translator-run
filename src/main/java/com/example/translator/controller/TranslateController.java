@@ -49,6 +49,13 @@ public class TranslateController {
     public record TranslateRequest(String source, String providerUrl, String apiKey, String model,
                                    String text, String fromLang, String toLang) {}
 
+    /**
+     * Request of {@code /improve}: one text, the language it is written in (blank = let the model
+     * keep whatever language it sees) and the same provider selection as {@link TranslateRequest}.
+     */
+    public record ImproveRequest(String source, String providerUrl, String apiKey, String model,
+                                 String text, String lang) {}
+
     public record ProviderRequest(String providerUrl, String apiKey) {}
 
     /**
@@ -66,7 +73,7 @@ public class TranslateController {
 
     @PostMapping("/translate")
     public ResponseEntity<?> translate(@RequestBody TranslateRequest req) {
-        Target target = resolve(req);
+        Target target = resolve(req.source(), req.providerUrl(), req.apiKey(), req.model(), false);
 
         String prompt = "Translate the following text from " + req.fromLang() + " to " + req.toLang() +
                         ". Return only the translation, no explanation.\n\n" + req.text();
@@ -84,6 +91,38 @@ public class TranslateController {
     }
 
     /**
+     * Grammar/style improvement of one text. Uses the same provider selection as {@code /translate};
+     * with the server provider the model is the administrator's dedicated improve model, or their
+     * translation model when none was chosen.
+     */
+    @PostMapping("/improve")
+    public ResponseEntity<?> improve(@RequestBody ImproveRequest req) {
+        Target target = resolve(req.source(), req.providerUrl(), req.apiKey(), req.model(), true);
+
+        ProviderClient.ChatResult result = providers.chat(
+                target.providerUrl(), target.apiKey(), target.model(), improvePrompt(req.lang(), req.text()), 0.2);
+
+        if (target.server()) {
+            String dedicated = shared.settings().improveModel();
+            log.info("Improved text with the server provider ({}) – model={} ({})",
+                    shared.settings().provider(), target.model(),
+                    dedicated.isBlank() ? "translation model" : "improve model");
+        } else {
+            log.debug("Improved text with the caller's provider {} – model={}", target.providerUrl(), target.model());
+        }
+        return ResponseEntity.ok(Map.of("improvement", result.content().trim()));
+    }
+
+    /** Prompt for {@code /improve}: fixes grammar/style but never translates or reformats the text. */
+    private static String improvePrompt(String lang, String text) {
+        String language = nvl(lang);
+        String what = language.isEmpty() ? "the following text" : "the following " + language + " text";
+        return "Improve " + what + ". Correct grammar, spelling, punctuation, word order and wording. "
+                + "Keep the meaning, the tone and the language. Return only the improved text, no "
+                + "explanation.\n\n" + text;
+    }
+
+    /**
      * Decides which provider a request may use. The invariant that matters: <b>whenever the server
      * key is used, URL and model come from the administrator's settings only</b> – a caller can
      * never pair the shared key with a provider or model of its own choosing.
@@ -95,52 +134,55 @@ public class TranslateController {
      *   <li>{@code source} absent – an empty provider triple means "server default", a complete
      *       triple means "own"; a partial triple is rejected so the two can never be mixed.</li>
      * </ul>
+     *
+     * @param improve {@code true} for {@code /improve}: the server provider then contributes its
+     *                improve model instead of the translation model
      */
-    private Target resolve(TranslateRequest req) {
-        String source = req.source() == null ? "" : req.source().trim().toLowerCase(Locale.ROOT);
-        List<String> given = List.of(nvl(req.providerUrl()), nvl(req.apiKey()), nvl(req.model()));
+    private Target resolve(String source, String providerUrl, String apiKey, String model, boolean improve) {
+        String normalized = source == null ? "" : source.trim().toLowerCase(Locale.ROOT);
+        List<String> given = List.of(nvl(providerUrl), nvl(apiKey), nvl(model));
         boolean allBlank = given.stream().allMatch(String::isEmpty);
         boolean anyBlank = given.stream().anyMatch(String::isEmpty);
 
-        return switch (source) {
+        return switch (normalized) {
             case SOURCE_SERVER -> {
                 if (!allBlank) {
                     throw new ProviderException(SERVER_FIXED, 400);
                 }
-                yield serverTarget();
+                yield serverTarget(improve);
             }
             case SOURCE_OWN -> {
                 if (anyBlank) {
                     throw new ProviderException(OWN_INCOMPLETE, 400);
                 }
-                yield ownTarget(req);
+                yield ownTarget(providerUrl, apiKey, model);
             }
             case "" -> {
                 if (allBlank) {
-                    yield serverTarget();
+                    yield serverTarget(improve);
                 }
                 if (anyBlank) {
                     throw new ProviderException("providerUrl, apiKey and model must be given together", 400);
                 }
-                yield ownTarget(req);
+                yield ownTarget(providerUrl, apiKey, model);
             }
             default -> throw new ProviderException(
-                    "Unknown provider source '" + req.source() + "' – use 'server' or 'own'", 400);
+                    "Unknown provider source '" + source + "' – use 'server' or 'own'", 400);
         };
     }
 
     /** Everything comes from the administrator's settings; the caller contributes nothing. */
-    private Target serverTarget() {
+    private Target serverTarget(boolean improve) {
         if (!shared.available()) {
             throw new ProviderException(SERVER_MISSING, 503);
         }
-        return new Target(shared.requireUrl(), shared.requireApiKey(), shared.requireModel(), true);
+        return new Target(shared.requireUrl(), shared.requireApiKey(),
+                improve ? shared.requireImproveModel() : shared.requireModel(), true);
     }
 
     /** Everything comes from the caller; the server key is never involved. */
-    private Target ownTarget(TranslateRequest req) {
-        return new Target(ProviderClient.requireBase(req.providerUrl()), req.apiKey().trim(),
-                req.model().trim(), false);
+    private Target ownTarget(String providerUrl, String apiKey, String model) {
+        return new Target(ProviderClient.requireBase(providerUrl), apiKey.trim(), model.trim(), false);
     }
 
     /**

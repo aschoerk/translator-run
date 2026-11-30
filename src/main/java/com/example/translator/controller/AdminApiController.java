@@ -29,7 +29,7 @@ public class AdminApiController {
 
     public record ProviderRequest(String provider, String url) {}
 
-    public record ModelRequest(String provider, String url, String model) {}
+    public record ModelRequest(String provider, String url, String model, String improveModel) {}
 
     private final CheapSettingsStore store;
     private final ProviderClient providers;
@@ -48,6 +48,9 @@ public class AdminApiController {
         body.put("provider", settings.provider());
         body.put("url", settings.url());
         body.put("model", settings.model());
+        // Blank = the improve feature reuses the translation model.
+        body.put("improveModel", settings.improveModel());
+        body.put("improveModelEffective", settings.effectiveImproveModel());
         body.put("apiKeyConfigured", shared.apiKeyConfigured());
         body.put("available", shared.available());
         body.put("settingsFile", store.file().toString());
@@ -59,7 +62,8 @@ public class AdminApiController {
     public Map<String, Object> save(@RequestBody ModelRequest req) {
         String url = requireUrl(req.url());
         String model = requireModel(req.model());
-        store.save(new Settings(provider(req.provider()), url, model));
+        String improveModel = optionalModel(req.improveModel());
+        store.save(new Settings(provider(req.provider()), url, model, improveModel));
         return settings();
     }
 
@@ -110,6 +114,11 @@ public class AdminApiController {
             throw new ProviderException("model is required", 400);
         }
         return raw.trim();
+    }
+
+    /** Optional value: blank means "not set", which the store reads as "use the translation model". */
+    private static String optionalModel(String raw) {
+        return raw == null ? "" : raw.trim();
     }
 
     private static String provider(String raw) {

@@ -20,7 +20,8 @@ public class SharedProvider {
             "No API key on the server – configure the CHEAP_API_KEY secret (Cloud Run env var) and restart.";
 
     /** Read-only view for the translator page; no key, no file paths. */
-    public record Descriptor(boolean available, String provider, String url, String model, String reason) {}
+    public record Descriptor(boolean available, String provider, String url, String model,
+                             String improveModel, String reason) {}
 
     private final CheapSettingsStore store;
     private final String apiKey;
@@ -59,9 +60,23 @@ public class SharedProvider {
 
     /** The model for an in-process provider call. */
     public String requireModel() {
-        String model = store.get().model();
+        return require(store.get().model(),
+                "No model configured – an administrator must choose one on /admin");
+    }
+
+    /**
+     * The model {@code /api/improve} uses: the dedicated improve model if one was chosen, else the
+     * translation model – so improving works with nothing but the base configuration.
+     */
+    public String requireImproveModel() {
+        Settings settings = store.get();
+        return require(settings.effectiveImproveModel(),
+                "No model configured – an administrator must choose one on /admin");
+    }
+
+    private static String require(String model, String message) {
         if (model == null || model.isBlank()) {
-            throw new ProviderException("No model configured – an administrator must choose one on /admin", 400);
+            throw new ProviderException(message, 400);
         }
         return model.trim();
     }
@@ -79,6 +94,7 @@ public class SharedProvider {
                 available ? settings.provider() : "",
                 available ? settings.url() : "",
                 available ? settings.model() : "",
+                available ? settings.effectiveImproveModel() : "",
                 reason);
     }
 }

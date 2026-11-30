@@ -102,6 +102,7 @@ The page configures the cheap/free-tier translation provider:
 | **Base URL** | Editable endpoint, e.g. `https://openrouter.ai/api/v1`. |
 | **Test provider connection** | Calls `GET {base}/models` with the server-side key and loads the model list. |
 | **Model** | Picked from that list; ids ending in `:free` are sorted first and marked *(free)*. |
+| **Improve model** | Optional second model for `/improve`; *same as translation model* (default) reuses the model above. |
 | **Test model** | Sends one tiny translation prompt (`"Good morning"` → German) and shows the answer plus latency. |
 | **Save settings** | Persists provider / base URL / model server-side. |
 
@@ -128,6 +129,26 @@ The guarantee this enforces: **the server key is only ever used with the adminis
 and model.** A caller can neither override the model (`source=server` + `model=...` → `400`)
 nor pair the shared key with a provider of its own choosing (a partial triple is never filled
 in from the server). The translator page always sends `source` explicitly.
+
+## Two views: `/translate` and `/improve`
+Both URLs render the same page and differ only in the visible panel, so a bookmark of either
+reopens exactly that view (`/` is an alias of `/translate`). Switching tabs is client-side
+(`history.pushState`), the tabs are real `<a href>` links so they also work without JavaScript,
+and back/forward moves between the two panels without a reload.
+
+`/improve` corrects grammar, spelling, punctuation and style of a **single** text and keeps its
+language (`Detect automatically` lets the model decide). It uses the same provider selection as
+translating:
+
+| `source` | Model used |
+| --- | --- |
+| `"server"` | the administrator's *improve model*, or their translation model when none was chosen (`GET /api/settings` returns both as `improveModel`) |
+| `"own"` | the caller's own `providerUrl` / `apiKey` / `model`, chosen in the improve panel |
+
+`POST /api/improve` takes `{source, text, lang, providerUrl?, apiKey?, model?}` and answers
+`{"improvement": "…"}`. The same invariants as `/api/translate` apply (server key only with
+the administrator's URL and model). The language and model of the improve panel are remembered
+in `localStorage` (`translator.improveLang`, `translator.improveModel`).
 
 Example key values: OpenRouter free models (`meta-llama/llama-3.3-70b-instruct:free`,
 `deepseek/deepseek-r1:free`), Groq (`llama-3.3-70b-versatile`), Gemini
