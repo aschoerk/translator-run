@@ -10,64 +10,294 @@
         .row { display: flex; gap: 1rem; }
         .row > * { flex: 1; }
         #result { white-space: pre-wrap; background: #f5f5f5; padding: 1rem; min-height: 4rem; }
+        .status { font-size: 0.9rem; margin-left: 0.4rem; }
+        .status.ok { color: #1a7f37; }
+        .status.error { color: #b42318; }
+        .status.busy { color: #666; }
+        .hint { font-weight: normal; font-size: 0.8rem; color: #666; }
+        /* from ⇄ to */
+        .langs { display: flex; gap: 0.5rem; align-items: flex-end; }
+        .langs label { flex: 1; min-width: 0; margin: 0; }
+        .langs label span { display: block; font-size: 0.8rem; color: #555; font-weight: 600; }
+        .langs select { width: 100%; margin: 0.15rem 0 0; }
+        .langs button { flex: 0 0 auto; margin: 0 0 0.1rem; font-size: 1.1rem; line-height: 1; }
+        .swap-note { font-size: 0.8rem; color: #666; margin: 0.2rem 0 0; }
     </style>
 </head>
 <body>
 <div>
     <p>Logged in as <span th:text="${name}"></span> (<span th:text="${email}"></span>)</p>
 
-    <h2>Provider (stored in localStorage)</h2>
+    <h2>Provider <span class="hint">(kept in this browser only)</span></h2>
     <label>Name <input id="provName" placeholder="OpenAI / Groq / ..."></label>
     <label>Base URL <input id="provUrl" placeholder="https://api.openai.com/v1"></label>
     <label>API Key <input id="provKey" type="password"></label>
-    <button onclick="saveProvider()">Save Provider</button>
-    <button onclick="loadProvider()">Load Saved</button>
+    <button id="testBtn" onclick="testConnection()">Test Connection</button>
+    <span id="connStatus" class="status"></span>
 
     <h2>Translate</h2>
-    <div class="row">
-        <input id="fromLang" placeholder="from (e.g. en)" value="en">
-        <input id="toLang" placeholder="to (e.g. de)" value="de">
+    <div class="langs">
+        <label>From
+            <select id="fromLang" onchange="onLangsChanged()"></select>
+        </label>
+        <button type="button" onclick="swapLangs()" title="Swap from and to"
+                aria-label="Swap source and target language">⇄</button>
+        <label>To
+            <select id="toLang" onchange="onLangsChanged()"></select>
+        </label>
     </div>
-    <input id="model" placeholder="model name (e.g. gpt-4o-mini)">
+    <label>Model <select id="model"></select></label>
+    <input id="modelFilter" placeholder="filter models…" hidden oninput="applyFilter()">
     <textarea id="text" rows="6" placeholder="Text to translate"></textarea>
     <button onclick="doTranslate()">Translate</button>
     <div id="result"></div>
 </div>
 <script>
-function saveProvider() {
-    const p = {
-        name: document.getElementById('provName').value,
-        url: document.getElementById('provUrl').value,
-        key: document.getElementById('provKey').value
-    };
-    localStorage.setItem('provider', JSON.stringify(p));
-    alert('Saved');
-}
-function loadProvider() {
-    const p = JSON.parse(localStorage.getItem('provider') || '{}');
-    document.getElementById('provName').value = p.name || '';
-    document.getElementById('provUrl').value = p.url || '';
-    document.getElementById('provKey').value = p.key || '';
-}
-async function doTranslate() {
-    const p = JSON.parse(localStorage.getItem('provider') || '{}');
-    const body = {
-        providerUrl: p.url,
-        apiKey: p.key,
-        model: document.getElementById('model').value,
-        text: document.getElementById('text').value,
-        fromLang: document.getElementById('fromLang').value,
-        toLang: document.getElementById('toLang').value
-    };
-    const res = await fetch('/api/translate', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(body)
+const STORE_KEY = 'translator.provider';
+const LANG_KEY = 'translator.languages';
+const $ = id => document.getElementById(id);
+
+// Last successful translation; lets swapLangs() exchange input and result.
+let lastTranslation = '';
+
+// Languages offered first (typical translation pairs), in that order.
+const MOST_USED = [
+    ['en', 'English'], ['de', 'German'], ['fr', 'French'], ['es', 'Spanish'],
+    ['it', 'Italian'], ['pt', 'Portuguese'], ['nl', 'Dutch'], ['pl', 'Polish'],
+    ['ru', 'Russian'], ['zh', 'Chinese (Simplified)'], ['ja', 'Japanese'],
+    ['ko', 'Korean'], ['tr', 'Turkish'], ['ar', 'Arabic'], ['hi', 'Hindi']
+];
+
+// Everything else, merged with the list above and sorted by name.
+const OTHER_LANGUAGES = [
+    ['af', 'Afrikaans'], ['sq', 'Albanian'], ['am', 'Amharic'], ['hy', 'Armenian'],
+    ['az', 'Azerbaijani'], ['eu', 'Basque'], ['be', 'Belarusian'], ['bn', 'Bengali'],
+    ['bs', 'Bosnian'], ['bg', 'Bulgarian'], ['my', 'Burmese'], ['ca', 'Catalan'],
+    ['zh-TW', 'Chinese (Traditional)'], ['hr', 'Croatian'], ['cs', 'Czech'],
+    ['da', 'Danish'], ['eo', 'Esperanto'], ['et', 'Estonian'], ['fil', 'Filipino'],
+    ['fi', 'Finnish'], ['gl', 'Galician'], ['ka', 'Georgian'], ['el', 'Greek'],
+    ['gu', 'Gujarati'], ['he', 'Hebrew'], ['hu', 'Hungarian'], ['is', 'Icelandic'],
+    ['id', 'Indonesian'], ['ga', 'Irish'], ['kn', 'Kannada'], ['kk', 'Kazakh'],
+    ['km', 'Khmer'], ['ky', 'Kyrgyz'], ['lo', 'Lao'], ['lv', 'Latvian'],
+    ['lt', 'Lithuanian'], ['mk', 'Macedonian'], ['ms', 'Malay'], ['ml', 'Malayalam'],
+    ['mr', 'Marathi'], ['mn', 'Mongolian'], ['ne', 'Nepali'], ['no', 'Norwegian'],
+    ['fa', 'Persian'], ['pa', 'Punjabi'], ['ro', 'Romanian'], ['sr', 'Serbian'],
+    ['si', 'Sinhala'], ['sk', 'Slovak'], ['sl', 'Slovenian'], ['so', 'Somali'],
+    ['sw', 'Swahili'], ['sv', 'Swedish'], ['ta', 'Tamil'], ['te', 'Telugu'],
+    ['th', 'Thai'], ['uk', 'Ukrainian'], ['ur', 'Urdu'], ['uz', 'Uzbek'],
+    ['vi', 'Vietnamese'], ['cy', 'Welsh'], ['yi', 'Yiddish'], ['zu', 'Zulu']
+];
+
+const ALL_LANGUAGES = (() => {
+    const byCode = new Map();
+    [...MOST_USED, ...OTHER_LANGUAGES].forEach(([code, name]) => {
+        if (!byCode.has(code)) byCode.set(code, name);
     });
-    const data = await res.json();
-    document.getElementById('result').textContent = data.translation || data.error || JSON.stringify(data);
+    return [...byCode].sort((a, b) => a[1].localeCompare(b[1]));
+})();
+
+/** Fills a language listbox: "Most used" first, then the full alphabetical list. */
+function fillLangSelect(select, selected) {
+    select.innerHTML = '';
+    const most = document.createElement('optgroup');
+    most.label = 'Most used';
+    MOST_USED.forEach(([code, name]) => most.appendChild(new Option(name, code)));
+    const all = document.createElement('optgroup');
+    all.label = 'All languages';
+    ALL_LANGUAGES.forEach(([code, name]) => all.appendChild(new Option(name, code)));
+    select.add(most);
+    select.add(all);
+    select.value = selected || '';
+    if (selected && !select.value) {
+        // Keep a hand-edited code working rather than silently resetting it.
+        select.add(new Option(selected + ' (custom)', selected));
+        select.value = selected;
+    }
 }
-loadProvider();
+
+function swapLangs() {
+    const from = $('fromLang').value;
+    $('fromLang').value = $('toLang').value;
+    $('toLang').value = from;
+
+    // Swap the content too: the translation becomes the new source and the old
+    // source becomes the result, so translating again yields the original text.
+    if (lastTranslation) {
+        const previousSource = $('text').value;
+        $('text').value = lastTranslation;
+        showResult(previousSource.trim() ? previousSource : '', true);
+    }
+    onLangsChanged();
+}
+
+function readLangs() {
+    try {
+        return JSON.parse(localStorage.getItem(LANG_KEY) || '{}');
+    } catch (e) {
+        return {};
+    }
+}
+
+function onLangsChanged() {
+    localStorage.setItem(LANG_KEY, JSON.stringify({
+        from: $('fromLang').value,
+        to: $('toLang').value
+    }));
+}
+
+/** Human-readable language name for the prompt (codes alone mean little to the model). */
+function langName(select) {
+    const opt = select.selectedOptions[0];
+    return (opt ? opt.textContent : select.value).replace(/\s*\(custom\)$/, '').trim();
+}
+
+function readSaved() {
+    try {
+        return JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+    } catch (e) {
+        return {};
+    }
+}
+
+// Everything the user typed, plus the model list, is persisted on change.
+function persist() {
+    const p = {
+        name: $('provName').value.trim(),
+        url: $('provUrl').value.trim(),
+        key: $('provKey').value,
+        model: $('model').value || '',
+        models: [...$('model').options].map(o => o.value).filter(Boolean)
+    };
+    localStorage.setItem(STORE_KEY, JSON.stringify(p));
+    return p;
+}
+
+function setStatus(text, kind) {
+    const el = $('connStatus');
+    el.textContent = text;
+    el.className = 'status ' + (kind || '');
+}
+
+function setModels(models, selected) {
+    const sel = $('model');
+    const list = [...new Set(models || [])].sort((a, b) => a.localeCompare(b));
+    sel.innerHTML = '';
+    if (!list.length) {
+        const placeholder = new Option('— test connection to load models —', '');
+        placeholder.disabled = true;
+        placeholder.selected = true;
+        sel.add(placeholder);
+    } else {
+        sel.add(new Option('— select model —', ''));
+        list.forEach(m => sel.add(new Option(m, m)));
+        if (selected) {
+            // Keep a saved model usable even if the provider no longer lists it.
+            if (!list.includes(selected)) {
+                sel.add(new Option(selected + ' (saved)', selected));
+            }
+            sel.value = selected;
+        }
+    }
+    $('modelFilter').hidden = list.length <= 20;
+    $('modelFilter').value = '';
+    applyFilter();
+}
+
+function applyFilter() {
+    const q = $('modelFilter').value.trim().toLowerCase();
+    for (const opt of $('model').options) {
+        if (!opt.value) continue;
+        opt.hidden = !!q && !opt.value.toLowerCase().includes(q);
+    }
+}
+
+async function testConnection() {
+    const providerUrl = $('provUrl').value.trim();
+    const apiKey = $('provKey').value;
+    if (!providerUrl || !apiKey) {
+        setStatus('Base URL and API key are required.', 'error');
+        return;
+    }
+    $('testBtn').disabled = true;
+    setStatus('Testing…', 'busy');
+    try {
+        const res = await fetch('/api/models', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({providerUrl, apiKey})
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            setStatus(data.error || ('Test failed (HTTP ' + res.status + ')'), 'error');
+            return;
+        }
+        setModels(data.models, readSaved().model);
+        setStatus(`✓ Connected – ${data.count} models`, 'ok');
+        persist();
+    } catch (e) {
+        setStatus('Request failed: ' + e.message, 'error');
+    } finally {
+        $('testBtn').disabled = false;
+    }
+}
+
+async function doTranslate() {
+    const p = persist();
+    const model = $('model').value;
+    if (!p.url || !p.key) {
+        showResult('Set Base URL and API key, then run a connection test.');
+        return;
+    }
+    if (!model) {
+        showResult('Select a model first.');
+        return;
+    }
+    showResult('Translating…');
+    try {
+        const res = await fetch('/api/translate', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                providerUrl: p.url,
+                apiKey: p.key,
+                model,
+                text: $('text').value,
+                fromLang: langName($('fromLang')),
+                toLang: langName($('toLang'))
+            })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (data.translation) {
+            showResult(data.translation, true);
+        } else {
+            showResult(data.error || JSON.stringify(data), false);
+        }
+    } catch (e) {
+        showResult('Request failed: ' + e.message, false);
+    }
+}
+
+/**
+ * Renders the result box. Only a real translation is remembered, so swapping
+ * languages never pushes a status/error message into the text area.
+ */
+function showResult(text, isTranslation) {
+    lastTranslation = isTranslation ? (text || '') : '';
+    $('result').textContent = text;
+}
+
+(function init() {
+    const langs = readLangs();
+    fillLangSelect($('fromLang'), langs.from || 'en');
+    fillLangSelect($('toLang'), langs.to || 'de');
+
+    const p = readSaved();
+    $('provName').value = p.name || '';
+    $('provUrl').value = p.url || '';
+    $('provKey').value = p.key || '';
+    setModels(p.models || [], p.model);
+    ['provName', 'provUrl', 'provKey', 'model'].forEach(id => $(id).addEventListener('change', persist));
+})();
 </script>
 </body>
 </html>
