@@ -66,8 +66,10 @@
     </div>
     <label>Model <select id="model"></select></label>
     <input id="modelFilter" placeholder="filter models…" hidden oninput="applyFilter()">
-    <textarea id="text" rows="6" placeholder="Text to translate"></textarea>
+    <textarea id="text" rows="6" placeholder="Text to translate"
+              onkeydown="onTextKeydown(event)"></textarea>
     <button onclick="doTranslate()">Translate</button>
+    <span class="hint">Ctrl+Enter translates too</span>
     <div id="result"></div>
 </div>
 <script>
@@ -81,6 +83,10 @@ let serverProvider = null;
 
 // Last successful translation; lets swapLangs() exchange input and result.
 let lastTranslation = '';
+
+// True while a translation request is running, so a repeated Ctrl+Enter cannot
+// fire several requests at once.
+let translating = false;
 
 // Languages offered first (typical translation pairs), in that order.
 const MOST_USED = [
@@ -161,10 +167,22 @@ function readLangs() {
 }
 
 function onLangsChanged() {
-    localStorage.setItem(LANG_KEY, JSON.stringify({
-        from: $('fromLang').value,
-        to: $('toLang').value
-    }));
+    saveLangs();
+}
+
+/**
+ * Keeps the last used pair in this browser, so a restart of the page (or of the container)
+ * shows it again. Called on every change, on swap, on translate and when the page is left.
+ */
+function saveLangs() {
+    try {
+        localStorage.setItem(LANG_KEY, JSON.stringify({
+            from: $('fromLang').value,
+            to: $('toLang').value
+        }));
+    } catch (e) {
+        // Storage disabled/quota: the page still works, it just forgets the choice.
+    }
 }
 
 /** Human-readable language name for the prompt (codes alone mean little to the model). */
@@ -265,6 +283,11 @@ async function testConnection() {
 }
 
 async function doTranslate() {
+    if (translating) {
+        return; // a request is already running; key repeat must not stack them
+    }
+    // Whatever pair is used now is the one to restore on the next start.
+    saveLangs();
     const server = usingServerProvider();
     const body = {
         // Explicit: never let the server guess, and never send credentials in server mode.
@@ -291,6 +314,7 @@ async function doTranslate() {
     }
 
     showResult('Translating…');
+    translating = true;
     try {
         const res = await fetch('/api/translate', {
             method: 'POST',
@@ -305,6 +329,19 @@ async function doTranslate() {
         }
     } catch (e) {
         showResult('Request failed: ' + e.message, false);
+    } finally {
+        translating = false;
+    }
+}
+
+/**
+ * Ctrl+Enter (⌘+Enter on macOS) in the text area does exactly what the Translate
+ * button does; a plain Enter keeps inserting a newline.
+ */
+function onTextKeydown(e) {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        doTranslate();
     }
 }
 
@@ -379,6 +416,9 @@ async function loadServerProvider() {
     const langs = readLangs();
     fillLangSelect($('fromLang'), langs.from || 'en');
     fillLangSelect($('toLang'), langs.to || 'de');
+    // The selects can be prefilled by the browser (back button) without firing `change`.
+    window.addEventListener('pagehide', saveLangs);
+    window.addEventListener('beforeunload', saveLangs);
 
     const p = readSaved();
     $('provName').value = p.name || '';
