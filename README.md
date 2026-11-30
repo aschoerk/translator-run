@@ -116,10 +116,18 @@ Settings are stored in `translator.cheap.settings-file`
 `--min-instances=1` that is rare, and `CHEAP_PROVIDER` / `CHEAP_BASE_URL` / `CHEAP_MODEL`
 pre-seed the same values at deploy time so a fresh instance starts with a sane default.
 
-The saved selection is used by `POST /api/translate`: a request that sends *no*
-`providerUrl` / `apiKey` / `model` is translated with the admin-configured provider and the
-`CHEAP_API_KEY` secret (`503` when nothing is configured). Requests that do send a provider
-keep using that provider and the caller's own key, as before.
+The saved selection is used by `POST /api/translate`, which takes an explicit `source`:
+
+| `source` | Payload | Behaviour |
+| --- | --- | --- |
+| `"server"` | only `text` / `fromLang` / `toLang` | Uses the admin's provider, model **and** the `CHEAP_API_KEY` secret. Sending `providerUrl`, `apiKey` or `model` as well is rejected with `400`. `503` when nothing is configured. |
+| `"own"` | plus `providerUrl` / `apiKey` / `model` | Uses the caller's provider and key; nothing is ever taken from the server. All three are required. |
+| absent | — | Backwards compatible: an empty triple means `server`, a complete triple means `own`, a partial triple is rejected. |
+
+The guarantee this enforces: **the server key is only ever used with the administrator's URL
+and model.** A caller can neither override the model (`source=server` + `model=...` → `400`)
+nor pair the shared key with a provider of its own choosing (a partial triple is never filled
+in from the server). The translator page always sends `source` explicitly.
 
 Example key values: OpenRouter free models (`meta-llama/llama-3.3-70b-instruct:free`,
 `deepseek/deepseek-r1:free`), Groq (`llama-3.3-70b-versatile`), Gemini
@@ -131,8 +139,9 @@ Example key values: OpenRouter free models (`meta-llama/llama-3.3-70b-instruct:f
 - **Provider source** at the top of the page:
   - *Server default — free* is offered as soon as an administrator has chosen provider, base URL
     and model on `/admin` (and `CHEAP_API_KEY` is set). It is preselected for every user, sends
-    **no** provider, key or model from the browser, and the app translates with the server-side
-    key (`GET /api/settings` exposes name/URL/model only, never the key).
+    `source=server` with **no** provider, key or model, and the app translates with the
+    administrator's model and the server-side key (`GET /api/settings` exposes name/URL/model
+    only, never the key). The model is fixed – the server rejects any attempt to override it.
   - *My own provider* keeps the previous behaviour: your own base URL, API key and model, all in
     `localStorage` of this browser.
   - The choice is remembered per browser; if the server provider disappears, the page falls back

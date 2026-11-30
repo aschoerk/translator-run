@@ -265,14 +265,17 @@ async function testConnection() {
 }
 
 async function doTranslate() {
+    const server = usingServerProvider();
     const body = {
+        // Explicit: never let the server guess, and never send credentials in server mode.
+        source: server ? 'server' : 'own',
         text: $('text').value,
         fromLang: langName($('fromLang')),
         toLang: langName($('toLang'))
     };
 
-    if (usingServerProvider()) {
-        // No provider, key or model: the server adds its own from the admin settings.
+    if (server) {
+        // No provider, key or model: the server uses the model fixed by the administrator.
     } else {
         const p = persist();
         const model = $('model').value;
@@ -337,7 +340,7 @@ function renderMode() {
         const strong = document.createElement('strong');
         strong.textContent = name + ' · ' + serverProvider.model;
         $('serverInfo').append(strong, document.createTextNode(
-            ' — provided by the server, no key needed in this browser.'));
+            ' — provided by the server. The model is fixed, no key needed in this browser.'));
         showServerModel();
     } else {
         const p = readSaved();
