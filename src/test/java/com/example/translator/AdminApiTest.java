@@ -97,6 +97,18 @@ class AdminApiTest extends IntegrationTest {
     }
 
     @Test
+    @DisplayName("a whitespace-only provider name falls back to \"Custom\" as well")
+    void whitespaceProviderBecomesCustom() throws Exception {
+        mockMvc.perform(post("/api/admin/settings").with(admin())
+                        .contentType(APPLICATION_JSON)
+                        .content("""
+                                {"provider":"   ","url":"%s","model":"some-model"}
+                                """.formatted(baseUrl())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.provider").value("Custom"));
+    }
+
+    @Test
     @DisplayName("an incomplete or invalid setting is rejected with 400")
     void invalidSettingsAreRejected() throws Exception {
         mockMvc.perform(post("/api/admin/settings").with(admin())
@@ -116,6 +128,34 @@ class AdminApiTest extends IntegrationTest {
                         .content("{\"url\":\"ftp://example.com\",\"model\":\"m\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value(ProviderClient.INVALID_URL));
+    }
+
+    @Test
+    @DisplayName("whitespace-only values are rejected like missing ones")
+    void blankValuesAreRejected() throws Exception {
+        mockMvc.perform(post("/api/admin/settings").with(admin())
+                        .contentType(APPLICATION_JSON)
+                        .content("{\"url\":\"   \",\"model\":\"m\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Base URL is required"));
+
+        mockMvc.perform(post("/api/admin/settings").with(admin())
+                        .contentType(APPLICATION_JSON)
+                        .content("{\"url\":\"" + baseUrl() + "\",\"model\":\"   \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("model is required"));
+
+        mockMvc.perform(post("/api/admin/provider/test").with(admin())
+                        .contentType(APPLICATION_JSON)
+                        .content("{\"url\":\" \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Base URL is required"));
+
+        mockMvc.perform(post("/api/admin/model/test").with(admin())
+                        .contentType(APPLICATION_JSON)
+                        .content("{\"url\":\"" + baseUrl() + "\",\"model\":\"  \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("model is required"));
     }
 
     @Test

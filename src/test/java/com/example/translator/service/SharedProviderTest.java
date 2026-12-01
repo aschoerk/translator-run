@@ -92,6 +92,29 @@ class SharedProviderTest {
     }
 
     @Test
+    @DisplayName("a missing key is detected even when the value is null rather than blank")
+    void nullKeyIsNotConfigured() {
+        SharedProvider shared = shared("https://api.groq.com/openai/v1", "llama", "", null);
+
+        assertThat(shared.apiKeyConfigured()).isFalse();
+        assertThat(shared.available()).isFalse();
+    }
+
+    @Test
+    @DisplayName("requiring a model that was never configured fails with 400")
+    void blankModelIsRejected() {
+        SharedProvider shared = shared("https://api.groq.com/openai/v1", "", "", "key");
+
+        ProviderException model = catchThrowableOfType(shared::requireModel, ProviderException.class);
+        assertThat(model.httpStatus()).isEqualTo(400);
+        assertThat(model.getMessage()).isEqualTo("No model configured – an administrator must choose one on /admin");
+
+        ProviderException improve = catchThrowableOfType(shared::requireImproveModel, ProviderException.class);
+        assertThat(improve.httpStatus()).isEqualTo(400);
+        assertThat(improve.getMessage()).isEqualTo(model.getMessage());
+    }
+
+    @Test
     @DisplayName("an invalid provider URL is a client error, not a provider error")
     void invalidUrlIsAClientError() {
         SharedProvider shared = shared("openrouter.ai", "llama", "", "key");

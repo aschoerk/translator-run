@@ -101,6 +101,32 @@ class ProviderApiTest extends IntegrationTest {
     }
 
     @Test
+    @DisplayName("/api/models treats a whitespace-only key like a missing one")
+    void modelsRejectBlankKey() throws Exception {
+        mockMvc.perform(post("/api/models").with(user())
+                        .contentType(APPLICATION_JSON)
+                        .content("""
+                                {"providerUrl":"%s","apiKey":"   "}
+                                """.formatted(baseUrl())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("providerUrl and apiKey required"));
+    }
+
+    @Test
+    @DisplayName("/api/models rejects a blank URL before any request is made")
+    void modelsRejectBlankUrl() throws Exception {
+        mockMvc.perform(post("/api/models").with(user())
+                        .contentType(APPLICATION_JSON)
+                        .content("""
+                                {"providerUrl":"  ","apiKey":"my-key"}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("providerUrl and apiKey required"));
+
+        provider.verify(0, getRequestedFor(urlEqualTo(MODELS_PATH)));
+    }
+
+    @Test
     @DisplayName("a rejected key while listing models becomes 502 with the provider status")
     void modelListingReportsRejectedKey() throws Exception {
         provider.stubFor(onGet(MODELS_PATH).willReturn(jsonResponse("""

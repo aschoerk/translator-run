@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 /**
  * The settings store is the only state the app keeps; it must survive a restart, tolerate a
@@ -110,5 +111,70 @@ class CheapSettingsStoreTest {
 
         assertThat(restarted.get().provider()).isEqualTo("Second");
         assertThat(restarted.get().model()).isEqualTo("second-model");
+    }
+
+    @Test
+    @DisplayName("the three-argument constructor means \"no dedicated improve model\"")
+    void improveModelDefaultsToTheTranslationModel() {
+        Settings settings = new Settings("Groq", "https://api.groq.com/openai/v1", "llama-3");
+
+        assertThat(settings.improveModel()).isEmpty();
+        assertThat(settings.effectiveImproveModel()).isEqualTo("llama-3");
+    }
+
+    @Test
+    @DisplayName("a file containing JSON null is treated as \"no settings\", not as a crash")
+    void nullDocumentFallsBackToDefaults() throws IOException {
+        Files.createDirectories(settingsFile().getParent());
+        Files.writeString(settingsFile(), "null");
+
+        CheapSettingsStore store = store("Fallback", "https://fallback.example/v1", "fallback-model", "");
+
+        assertThat(store.get().provider()).isEqualTo("Fallback");
+        assertThat(store.get().model()).isEqualTo("fallback-model");
+    }
+
+    @Test
+    @DisplayName("a stored file with null fields is read as empty strings")
+    void nullFieldsAreReadAsEmpty() throws IOException {
+        Files.createDirectories(settingsFile().getParent());
+        Files.writeString(settingsFile(), """
+                {"provider":null,"url":null,"model":null,"improveModel":null}
+                """);
+
+        CheapSettingsStore store = store("Default", "https://default.example/v1", "default-model", "");
+
+        assertThat(store.get().provider()).isEmpty();
+        assertThat(store.get().url()).isEmpty();
+        assertThat(store.get().model()).isEmpty();
+        assertThat(store.get().improveModel()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a null improve model means \"use the translation model\"")
+    void nullImproveModelFallsBack() {
+        Settings settings = new Settings("Groq", "https://api.groq.com/openai/v1", "llama-3", null);
+
+        assertThat(settings.effectiveImproveModel()).isEqualTo("llama-3");
+    }
+
+    @Test
+    @DisplayName("a settings file that cannot be written fails loudly instead of pretending to save")
+    void unwritableTargetIsReported() throws IOException {
+        // A regular file where the parent directory should be makes every write fail.
+        Path blocker = directory.resolve("blocker");
+        Files.writeString(blocker, "not a directory");
+        CheapSettingsStore store = new CheapSettingsStore(
+                blocker.resolve("sub").resolve("settings.json").toString(), "", "", "", "");
+
+        IllegalStateException failure = catchThrowableOfType(
+                () -> store.save(new Settings("Groq", "https://api.groq.com/openai/v1", "llama-3", "")),
+                IllegalStateException.class);
+
+        assertThat(failure).isNotNull();
+        assertThat(failure.getMessage()).startsWith("Cannot save settings to");
+        assertThat(store.get().provider())
+                .as("an unsuccessful save must not change the in-memory state")
+                .isEmpty();
     }
 }
