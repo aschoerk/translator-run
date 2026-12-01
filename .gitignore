@@ -5,3 +5,4 @@ target/
 Justfile
 .vscode/launch.json
 .vscode/settings.json
+TODO.md
