@@ -360,7 +360,11 @@ async function testConnection() {
             setStatus(data.error || ('Test failed (HTTP ' + res.status + ')'), 'error');
             return;
         }
+        // Both panels offer the same catalogue: the improve panel has its own model listbox,
+        // so it must be refreshed too – otherwise it keeps the disabled "test connection"
+        // placeholder and no model can be chosen there.
         setModels($('model'), data.models, readSaved().model);
+        setModels($('improveModel'), data.models, readImproveModel());
         setStatus(`✓ Connected – ${data.count} models`, 'ok');
         persist();
     } catch (e) {
